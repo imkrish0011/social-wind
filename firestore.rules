@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // User Helper Functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+    
+    // Users Collection
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isOwner(userId);
+      allow update: if isOwner(userId) 
+                    // Allow increment/decrement of follower/following counts by others?
+                    // Ideally handled via Cloud Functions or loose rules for MVP.
+                    // For now, allow simple updates if signed in (MVP compromise)
+                    // Or stricter: allow write if isOwner OR field diff is only followersCount
+                    || (isSignedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['followersCount']));
+      
+      // Subcollection Followers
+      match /followers/{followerId} {
+        allow read: if isSignedIn();
+        allow write: if isOwner(followerId); // Follower writes their own doc
+      }
+      
+      // Subcollection Following
+      match /following/{followingId} {
+        allow read: if isOwner(userId); // Or public? Usually public.
+        allow write: if isOwner(userId);
+      }
+    }
+    
+    // Usernames Collection (Uniqueness)
+    match /usernames/{username} {
+      allow read: if true; // Public for validation
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      // No updates allowed to keep username permanent for MVP
+    }
+    
+    // Posts Collection
+    match /posts/{postId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.authorId == request.auth.uid;
+      allow update: if isOwner(resource.data.authorId) 
+                    || (isSignedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount', 'replyCount', 'repostsCount']));
+      
+      // Likes Subcollection
+      match /likes/{userId} {
+        allow read: if isSignedIn();
+        allow write: if isOwner(userId);
+      }
+    }
+  }
+}
